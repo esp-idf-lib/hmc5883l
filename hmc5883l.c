@@ -9,7 +9,7 @@
  * 2. Redistributions in binary form must reproduce the above copyright notice,
  *    this list of conditions and the following disclaimer in the documentation
  *    and/or other materials provided with the distribution.
- * 3. Neither the name of the copyright holder nor the names of itscontributors
+ * 3. Neither the name of the copyright holder nor the names of its contributors
  *    may be used to endorse or promote products derived from this software without
  *    specific prior written permission.
  *
@@ -41,7 +41,6 @@
 #include <esp_log.h>
 #include <esp_err.h>
 #include <esp_timer.h>
-#include <esp_idf_lib_helpers.h>
 
 #define REG_CR_A 0x00
 #define REG_CR_B 0x01
@@ -95,9 +94,7 @@ esp_err_t hmc5883l_init_desc(hmc5883l_dev_t *dev, i2c_port_t port, gpio_num_t sd
     dev->i2c_dev.addr = HMC5883L_ADDR;
     dev->i2c_dev.cfg.sda_io_num = sda_gpio;
     dev->i2c_dev.cfg.scl_io_num = scl_gpio;
-#if HELPER_TARGET_IS_ESP32
     dev->i2c_dev.cfg.master.clk_speed = I2C_FREQ_HZ;
-#endif
     return i2c_dev_create_mutex(&dev->i2c_dev);
 }
 
@@ -130,7 +127,7 @@ static esp_err_t update_register(hmc5883l_dev_t *dev, uint8_t reg, uint8_t mask,
     esp_err_t ret = read_register(dev, reg, &old);
     if (ret != ESP_OK)
         return ret;
-    return write_register(dev, reg, (old & mask) | val);
+    return write_register(dev, reg, (old & ~mask) | (val & mask));
 }
 
 #define CHECK(X) do { \
@@ -157,6 +154,7 @@ esp_err_t hmc5883l_init(hmc5883l_dev_t *dev)
 
     hmc5883l_gain_t gain;
     CHECK(hmc5883l_get_gain(dev, &gain));
+    CHECK_ARG(gain >= HMC5883L_GAIN_1370 && gain <= HMC5883L_GAIN_230);
     dev->gain = gain_values[gain];
 
     CHECK(hmc5883l_get_opmode(dev, &dev->opmode));
@@ -168,17 +166,18 @@ esp_err_t hmc5883l_get_opmode(hmc5883l_dev_t *dev, hmc5883l_opmode_t *val)
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_MODE, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_MODE, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val = (*val & MASK_MD) == 0 ? HMC5883L_MODE_CONTINUOUS : HMC5883L_MODE_SINGLE;
+    *val = (v & MASK_MD) == 0 ? HMC5883L_MODE_CONTINUOUS : HMC5883L_MODE_SINGLE;
     return ESP_OK;
 }
 
 esp_err_t hmc5883l_set_opmode(hmc5883l_dev_t *dev, hmc5883l_opmode_t mode)
 {
-    CHECK_ARG(dev);
+    CHECK_ARG(dev && mode <= HMC5883L_MODE_SINGLE);
 
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
     I2C_DEV_CHECK(&dev->i2c_dev, write_register(dev, REG_MODE, mode));
@@ -192,17 +191,18 @@ esp_err_t hmc5883l_get_samples_averaged(hmc5883l_dev_t *dev, hmc5883l_samples_av
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_A, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_A, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val = (*val & MASK_MA) >> BIT_MA;
+    *val = (v & MASK_MA) >> BIT_MA;
     return ESP_OK;
 }
 
 esp_err_t hmc5883l_set_samples_averaged(hmc5883l_dev_t *dev, hmc5883l_samples_averaged_t samples)
 {
-    CHECK_ARG(dev);
+    CHECK_ARG(dev && samples <= HMC5883L_SAMPLES_8);
 
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
     I2C_DEV_CHECK(&dev->i2c_dev, update_register(dev, REG_CR_A, MASK_MA, samples << BIT_MA));
@@ -215,17 +215,18 @@ esp_err_t hmc5883l_get_data_rate(hmc5883l_dev_t *dev, hmc5883l_data_rate_t *val)
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_A, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_A, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val = (*val & MASK_DO) >> BIT_DO;
+    *val = (v & MASK_DO) >> BIT_DO;
     return ESP_OK;
 }
 
 esp_err_t hmc5883l_set_data_rate(hmc5883l_dev_t *dev, hmc5883l_data_rate_t rate)
 {
-    CHECK_ARG(dev);
+    CHECK_ARG(dev && rate <= HMC5883L_DATA_RATE_220_00);
 
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
     I2C_DEV_CHECK(&dev->i2c_dev, update_register(dev, REG_CR_A, MASK_DO, rate << BIT_DO));
@@ -238,17 +239,18 @@ esp_err_t hmc5883l_get_bias(hmc5883l_dev_t *dev, hmc5883l_bias_t *val)
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_A, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_A, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val &= MASK_MS;
+    *val = v & MASK_MS;
     return ESP_OK;
 }
 
 esp_err_t hmc5883l_set_bias(hmc5883l_dev_t *dev, hmc5883l_bias_t bias)
 {
-    CHECK_ARG(dev);
+    CHECK_ARG(dev && bias <= HMC5883L_BIAS_NEGATIVE);
 
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
     I2C_DEV_CHECK(&dev->i2c_dev, update_register(dev, REG_CR_A, MASK_MS, bias));
@@ -261,16 +263,19 @@ esp_err_t hmc5883l_get_gain(hmc5883l_dev_t *dev, hmc5883l_gain_t *val)
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_B, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_CR_B, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val >>= BIT_GN;
+    *val = (v & 0xe0) >> BIT_GN;
     return ESP_OK;
 }
 
 esp_err_t hmc5883l_set_gain(hmc5883l_dev_t *dev, hmc5883l_gain_t gain)
 {
+    CHECK_ARG(dev && gain <= HMC5883L_GAIN_230);
+
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
     I2C_DEV_CHECK(&dev->i2c_dev, write_register(dev, REG_CR_B, gain << BIT_GN));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
@@ -283,11 +288,12 @@ esp_err_t hmc5883l_data_is_locked(hmc5883l_dev_t *dev, bool *val)
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_STAT, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_STAT, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val &= MASK_DL;
+    *val = (v & MASK_DL) != 0;
     return ESP_OK;
 }
 
@@ -295,11 +301,12 @@ esp_err_t hmc5883l_data_is_ready(hmc5883l_dev_t *dev, bool *val)
 {
     CHECK_ARG(dev && val);
 
+    uint8_t v;
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_STAT, (uint8_t *)val));
+    I2C_DEV_CHECK(&dev->i2c_dev, read_register(dev, REG_STAT, &v));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    *val &= MASK_DR;
+    *val = (v & MASK_DR) != 0;
     return ESP_OK;
 }
 
@@ -322,16 +329,16 @@ esp_err_t hmc5883l_get_raw_data(hmc5883l_dev_t *dev, hmc5883l_raw_data_t *data)
         }
         while (!dready);
     }
+    // the chip returns the axes in the order X, Z, Y, as the datasheet table says
     uint8_t buf[6];
-    uint8_t reg = REG_DX_H;
 
     I2C_DEV_TAKE_MUTEX(&dev->i2c_dev);
-    I2C_DEV_CHECK(&dev->i2c_dev, i2c_dev_read_reg(&dev->i2c_dev, reg, buf, 6));
+    I2C_DEV_CHECK(&dev->i2c_dev, i2c_dev_read_reg(&dev->i2c_dev, REG_DX_H, buf, 6));
     I2C_DEV_GIVE_MUTEX(&dev->i2c_dev);
 
-    data->x = ((int16_t)buf[REG_DX_H - REG_DX_H] << 8) | buf[REG_DX_L - REG_DX_H];
-    data->y = ((int16_t)buf[REG_DY_H - REG_DX_H] << 8) | buf[REG_DY_L - REG_DX_H];
-    data->z = ((int16_t)buf[REG_DZ_H - REG_DX_H] << 8) | buf[REG_DZ_L - REG_DX_H];
+    data->x = (int16_t)(((uint16_t)buf[0] << 8) | buf[1]);
+    data->z = (int16_t)(((uint16_t)buf[2] << 8) | buf[3]);
+    data->y = (int16_t)(((uint16_t)buf[4] << 8) | buf[5]);
 
     return ESP_OK;
 }

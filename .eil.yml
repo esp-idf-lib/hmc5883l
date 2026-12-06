@@ -1,7 +1,7 @@
 ---
 name: hmc5883l
 description: Driver for 3-axis digital compass HMC5883L and HMC5983L
-version: 1.0.8
+version: 1.0.9
 groups:
   - magnetic
 code_owners:
@@ -9,7 +9,6 @@ code_owners:
 depends:
   - i2cdev
   - log
-  - esp_idf_lib_helpers
 thread_safe: yes
 license: BSD-3-Clause
 copyrights:
